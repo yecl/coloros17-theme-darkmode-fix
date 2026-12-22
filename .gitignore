@@ -25,3 +25,7 @@ put_server.py
 *.swp
 .DS_Store
 ThemeFix-repo.tar.gz
+
+# Gradle / Android Studio
+.gradle/
+local.properties

@@ -87,37 +87,57 @@ Object list = XposedHelpers.getStaticObjectField(baseFile, "sNightWhites");
 
 ## 构建
 
-```sh
-apk add openjdk11-jdk          # Alpine
-sh build.sh
-```
-
-JDK 11 的 JIT 能在 PRoot 沙箱内核下运行。
-
-`src/de/robv/**` 是编译期 stub，`classes.dex` 里只有模块自己的 class。
-
-### aapt2
-
-`build-tools` 里的 `aapt2` 是 x86-64 ELF，在 aarch64 沙箱里通过 qemu 运行：
+标准 Gradle 工程，需要 JDK 17 以上和 Android SDK（`ANDROID_HOME` 或 `local.properties` 的 `sdk.dir`）。
+Android Studio 打开仓库根目录即可，命令行：
 
 ```sh
-apk add qemu-x86_64
-# Debian x86_64 的 libc6 + libgcc-s1，拷到 /tmp/glibc/x86root/lib{,64}
-qemu-x86_64 -L /tmp/glibc/x86root aapt2 version
+./gradlew assembleRelease      # 产物在 app/build/outputs/apk/release/
+./gradlew lint
 ```
 
-aapt2 依赖 7 个库：libdl / libpthread / libm / librt / libgcc_s / libc + ld-linux。
-其中 `libgcc_s.so.1` 来自独立的 `libgcc-s1` 包，URL 里的 `+` 写作 `%2B`。
+Xposed API 以 `compileOnly` 引入，只参与编译，运行时由 LSPosed 提供实现。
 
-`xposedscope` 引用 `@array/xposed_scope`，依赖 `resources.arsc` 才能成立。
-这个声明让 LSPosed 管理器在启用模块时自动预选 5 个作用域。
+`xposedscope` 引用 `@array/xposed_scope`，这个声明让 LSPosed 管理器在启用模块时
+自动预选 5 个作用域。
 
-`mkapk.py` 是手写二进制 AXML 的方案，适用于没有 aapt2 的环境，它生成的 manifest
-不含 `xposedscope`。
+### 签名
+
+没有配置密钥时，`assembleRelease` 产出 `app-release-unsigned.apk`，不能直接安装。
+本地试装用 `./gradlew installDebug`。
+
+正式密钥生成一次，在仓库外备份。以后的版本都要用同一把密钥，换了密钥就不能覆盖安装：
+
+```sh
+keytool -genkeypair -keystore themefix-release.jks -alias themefix \
+    -keyalg RSA -keysize 4096 -validity 10000
+```
+
+本地签名在 `~/.gradle/gradle.properties` 里配置：
+
+```properties
+releaseStoreFile=/绝对路径/themefix-release.jks
+releaseStorePassword=...
+releaseKeyAlias=themefix
+releaseKeyPassword=...
+```
+
+### 发布
+
+GitHub Actions 在推送 `v*` tag 时构建签名包，并发到 GitHub Releases。仓库需要 4 个 Secrets：
+
+| Secret | 内容 |
+|---|---|
+| `RELEASE_KEYSTORE_BASE64` | `base64 -w0 themefix-release.jks` 的输出 |
+| `RELEASE_STORE_PASSWORD` | 密钥库密码 |
+| `RELEASE_KEY_ALIAS` | 密钥别名 |
+| `RELEASE_KEY_PASSWORD` | 密钥密码 |
+
+发布步骤：在 `app/build.gradle.kts` 里增加 `versionCode`、修改 `versionName`，提交后推送同名 tag
+（`versionName` 为 `1.2` 时推 `v1.2`）。两者不一致时发布会失败。
 
 ## 安装与启用
 
-`release/ThemeFix-1.1.apk` 已签名。LSPosed 管理器 App 位于
+1.1 的安装包是 `release/ThemeFix-1.1.apk`，之后的版本发布在 GitHub Releases。LSPosed 管理器 App 位于
 `/data/adb/modules/zygisk_lsposed/manager.apk`（包名 `org.lsposed.manager`）。
 
 在管理器里勾选启用模块，作用域自动预选，重启生效。
