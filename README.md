@@ -85,7 +85,7 @@ Object list = XposedHelpers.getStaticObjectField(baseFile, "sNightWhites");
 
 1. `ThemeFix.java` 里的 `TARGET_PKGS`
 2. `app/src/main/res/values/arrays.xml` 里的 `xposed_scope`（管理器据此预选作用域）
-3. LSPosed 里实际启用的 scope（`modules_config.db` 的 `scope` 表）
+3. LSPosed 管理器里勾选的作用域
 
 ## 构建
 
@@ -139,57 +139,9 @@ GitHub Actions 在推送 `v*` tag 时构建签名包，并发到 GitHub Releases
 
 ## 安装与启用
 
-1.1 的安装包是 `release/ThemeFix-1.1.apk`，之后的版本发布在 GitHub Releases。LSPosed 管理器 App 位于
-`/data/adb/modules/zygisk_lsposed/manager.apk`（包名 `org.lsposed.manager`）。
-
-在管理器里勾选启用模块，作用域自动预选，重启生效。
-
-### 直接改数据库
-
-也可以直接改 `modules_config.db`。WAL 里可能有几百 KB 未合并内容，只取主文件会丢配置，
-所以 db、-wal、-shm 三个文件要一起备份、一起取出。
-
-1. 停 lspd，备份并取出数据库。写回之前不要启动 lspd。
-
-   ```sh
-   D=/data/adb/lspd/config
-   lspctl stop
-   mkdir -p /data/adb/lspd-config-backup /data/local/tmp/lspd
-   cp -p $D/modules_config.db* /data/adb/lspd-config-backup/
-   cp $D/modules_config.db* /data/local/tmp/lspd/
-   ```
-
-2. 在有 `sqlite3` 的环境里，把取出的文件放在同一目录，把下面的 SQL 存为 `enable.sql`，
-   执行 `sqlite3 modules_config.db < enable.sql`。
-
-   ```sql
-   -- modules 表由 lspd 收录新装模块时自动写入
-   INSERT OR REPLACE INTO modules_state
-       (module_pkg_name, user_id, enabled, scope_request_blocked)
-       VALUES ('com.x8u.themefix', 0, 1, 0);
-
-   INSERT OR REPLACE INTO scope (module_pkg_name, app_pkg_name, user_id) VALUES
-       ('com.x8u.themefix', 'com.android.systemui', 0),
-       ('com.x8u.themefix', 'com.android.settings', 0),
-       ('com.x8u.themefix', 'com.android.mms', 0),
-       ('com.x8u.themefix', 'com.android.contacts', 0),
-       ('com.x8u.themefix', 'com.android.incallui', 0);
-
-   -- 把 WAL 合并进主文件，输出的第一列为 0 表示成功
-   PRAGMA wal_checkpoint(TRUNCATE);
-   ```
-
-3. 确认合并成功后，把 `modules_config.db` 作为 `new.db` 传回手机，写回并重启。
-
-   ```sh
-   D=/data/adb/lspd/config
-   cp new.db $D/modules_config.db
-   rm -f $D/modules_config.db-wal $D/modules_config.db-shm    # 内容已合并进 new.db
-   sh /data/adb/modules/zygisk_lsposed/daemon &    # 重启 lspd
-   setprop ctl.restart zygote                        # 软重启让 system_server 重读 bridge token
-   ```
-
-需要还原时，停 lspd，删掉现有的三个文件，再把备份复制回去。
+1. 安装 APK。1.1 是 `release/ThemeFix-1.1.apk`，之后的版本在 GitHub Releases。
+2. 在 LSPosed 管理器里启用 ThemeFix，5 个推荐作用域会自动勾选。
+3. 重启手机。
 
 ### 停用与恢复
 
