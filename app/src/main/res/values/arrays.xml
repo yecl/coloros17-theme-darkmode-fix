@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Recommended LSPosed scope. The manager pre-selects these entries when the
+      module is enabled.
+
+      sNightWhites is a static field of a boot-classpath class, so it exists once
+      per process: a process outside this list keeps its own copy and its theme
+      stays rejected in night mode.
+
+      com.android.systemui   status bar / quick settings icons (tinted white by
+                             SystemUI, so the all-black skin PNGs show up)
+      com.android.settings   global style carrier + ~51 themed settings icons
+      com.android.mms        global style carrier (assets/colors.xml)
+      com.android.contacts   global style carrier (assets/colors.xml)
+      com.android.incallui   global style carrier (assets/colors.xml)
+    -->
+    <string-array name="xposed_scope" translatable="false">
+        <item>com.android.systemui</item>
+        <item>com.android.settings</item>
+        <item>com.android.mms</item>
+        <item>com.android.contacts</item>
+        <item>com.android.incallui</item>
+    </string-array>
+</resources>

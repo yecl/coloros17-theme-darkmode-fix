@@ -1,0 +1,17 @@
+# 构建产物
+build/
+
+# 签名密钥（不要提交）
+*.keystore
+*.jks
+*.p12
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Gradle / Android Studio
+.gradle/
+local.properties
