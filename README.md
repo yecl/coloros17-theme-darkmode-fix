@@ -12,7 +12,7 @@ ColorOS 在深色模式下会屏蔽 SystemUI 和几个全局样式包的主题�
 
 ## 下载与安装
 
-目前的版本是仓库里的 [`release/ThemeFix-1.1.apk`](release/ThemeFix-1.1.apk)，之后的版本发布在 GitHub Releases。
+从 [GitHub Releases](https://github.com/yecl/coloros17-theme-darkmode-fix/releases/latest) 下载最新的 `ThemeFix-<版本>.apk` 安装。旧版 1.1 在仓库的 [`release/ThemeFix-1.1.apk`](release/ThemeFix-1.1.apk)。
 
 > **升级提示**：`ThemeFix-1.1.apk` 用临时调试密钥签名，和 GitHub Releases 的正式签名不同。装过 1.1 的，升级到 Releases 版本前要先卸载旧版，装好新版后在 LSPosed 里重新启用。
 
