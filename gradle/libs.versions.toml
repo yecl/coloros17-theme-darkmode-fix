@@ -1,0 +1,9 @@
+[versions]
+agp = "9.5.3"
+xposed-api = "82"
+
+[libraries]
+xposed-api = { module = "de.robv.android.xposed:api", version.ref = "xposed-api" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }

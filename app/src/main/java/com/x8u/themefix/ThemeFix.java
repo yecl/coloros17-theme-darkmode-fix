@@ -1,5 +1,9 @@
 package com.x8u.themefix;
 
+import android.content.res.Configuration;
+import android.content.res.Resources;
+import android.util.Log;
+
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -58,7 +62,7 @@ public class ThemeFix implements IXposedHookLoadPackage {
      * com.android.contacts  - global style carrier (assets/colors.xml)
      * com.android.incallui  - global style carrier (assets/colors.xml)
      *
-     * The four global-style entries carry only the theme's colours.xml
+     * mms, contacts and incallui carry only the theme's colors.xml
      * (is_immersive_theme, coui_blur_enable and a couple of colour overrides);
      * they hold no drawables.
      */
@@ -115,35 +119,45 @@ public class ThemeFix implements IXposedHookLoadPackage {
             return;
         }
 
-        // Probe: reports the outcome of checkUpdate so the theme path can be
-        // verified per package.
+        if (Log.isLoggable(TAG, Log.DEBUG)) {
+            hookCheckUpdateProbe(lpparam.classLoader);
+        }
+    }
+
+    /**
+     * Logs the outcome of every checkUpdate() call, to verify the theme path per
+     * package. Off by default; "setprop log.tag.ThemeFix DEBUG" turns it on for
+     * processes started afterwards.
+     */
+    private static void hookCheckUpdateProbe(ClassLoader classLoader) {
         try {
-            final Class<?> themeRes = XposedHelpers.findClass(
-                    "android.content.res.OplusThemeResources", lpparam.classLoader);
+            Class<?> themeRes = XposedHelpers.findClass(
+                    "android.content.res.OplusThemeResources", classLoader);
             XposedHelpers.findAndHookMethod(themeRes, "checkUpdate", new XC_MethodHook() {
                 @Override
-                protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                protected void afterHookedMethod(MethodHookParam param) {
                     Object self = param.thisObject;
-                    String pkg = "?";
-                    String path = "?";
-                    boolean hasValue = false;
-                    boolean hasDrawable = false;
                     try {
-                        pkg = String.valueOf(XposedHelpers.getObjectField(self, "mPackageName"));
-                        path = String.valueOf(XposedHelpers.getObjectField(self, "mThemePath"));
-                        hasValue = XposedHelpers.getBooleanField(self, "mHasValue");
-                        hasDrawable = XposedHelpers.getBooleanField(self, "mHasDrawable");
-                    } catch (Throwable ignored) {
+                        XposedBridge.log(TAG + ": checkUpdate"
+                                + " pkg=" + XposedHelpers.getObjectField(self, "mPackageName")
+                                + " night=" + isSystemNightMode()
+                                + " path=" + XposedHelpers.getObjectField(self, "mThemePath")
+                                + " hasValue=" + XposedHelpers.getBooleanField(self, "mHasValue")
+                                + " hasDrawable="
+                                + XposedHelpers.getBooleanField(self, "mHasDrawable"));
+                    } catch (Throwable t) {
+                        XposedBridge.log(TAG + ": checkUpdate probe failed: " + t);
                     }
-                    XposedBridge.log(TAG + ": checkUpdate pkg=" + pkg
-                            + " path=" + path
-                            + " hasValue=" + hasValue
-                            + " hasDrawable=" + hasDrawable);
                 }
             });
             XposedBridge.log(TAG + ": hooked OplusThemeResources.checkUpdate (probe)");
         } catch (Throwable t) {
             XposedBridge.log(TAG + ": probe hook failed: " + t);
         }
+    }
+
+    private static boolean isSystemNightMode() {
+        int uiMode = Resources.getSystem().getConfiguration().uiMode;
+        return (uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }
 }
