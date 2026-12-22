@@ -1,120 +1,106 @@
-# ThemeFix — 让 ColorOS 主题皮肤在深色模式下生效
+# ThemeFix
 
-LSPosed 模块。OPPO / ColorOS 深色模式下，SystemUI 及全局样式包的主题皮肤不参与资源查询。
+让 OPPO / ColorOS 主题皮肤在深色模式下继续生效的 LSPosed 模块。
 
-## 系统现状
+ColorOS 在深色模式下会屏蔽 SystemUI 和几个全局样式包的主题皮肤，状态栏图标和全局样式回落成系统默认外观。本模块解除这一限制，原理见 [`ThemeFix.java`](app/src/main/java/com/x8u/themefix/ThemeFix.java) 的注释。
 
-`oplus-framework.jar` → `android.content.res.OplusBaseFile`：
+## 前提条件
 
-```java
-static ArrayList<String> sNightWhites = new ArrayList();
-// <clinit> 里初始化：
-sNightWhites.add("icons");
-sNightWhites.add("lockscreen");
-sNightWhites.add("com.android.launcher");
-sNightWhites.add("com.coloros.alarmclock");
+- OPPO / ColorOS 手机
+- 已 root，并装好 LSPosed
+- 手机上已经应用了主题皮肤
 
-public static boolean rejectTheme(IResourcesImplExt res, String packageName) {
-    if (isNightMode(res)) {                        // 标准 AOSP uiMode & UI_MODE_NIGHT
-        if (!sNightWhites.contains(packageName))
-            return true;                           // ← 夜间拒绝该包的主题
-    }
-    return false;
-}
-```
+## 下载与安装
 
-调用点 `OplusThemeResources.checkUpdate()`：
+目前的版本是仓库里的 [`release/ThemeFix-1.1.apk`](release/ThemeFix-1.1.apk)，之后的版本发布在 GitHub Releases。
 
-```java
-boolean rejected = OplusBaseFile.rejectTheme(resources, packageName);
-if (!rejected)
-    mPackageZipFile = OplusThemeZipFile.getThemeZipFile(mThemePath, packageName, resources);
-mHasValue   = (mPackageZipFile != null || mIsHasWrapped) && !rejected;
-mHasDrawable = mHasValue;
-```
+> **升级提示**：`ThemeFix-1.1.apk` 用临时调试密钥签名，和 GitHub Releases 的正式签名不同。装过 1.1 的，升级到 Releases 版本前要先卸载旧版，装好新版后在 LSPosed 里重新启用。
 
-白名单之外的包在夜间得到 `mHasValue/mHasDrawable = false`，`/data/theme/<pkg>` 皮肤
-不参与资源查询，资源回落到 APK 自带的 `drawable-night-*`。
+## 启用与作用范围
 
-## 实现方式
+1. 在 LSPosed 管理器里启用 **ThemeFix**。
+2. 确认作用域勾选了下面 5 个包（启用时会自动预选）：
 
-`rejectTheme` 是 18 个 code unit 的 `PUBLIC STATIC` 方法，ART 把它 AOT 编译并内联进
-`checkUpdate`（`boot.oat`）。hook 点的选择依据是探针数据：
+   | 包名 | 生效内容 |
+   |---|---|
+   | `com.android.systemui` | 状态栏与快捷设置图标 |
+   | `com.android.settings` | 设置图标与全局样式 |
+   | `com.android.mms` | 全局样式 |
+   | `com.android.contacts` | 全局样式 |
+   | `com.android.incallui` | 全局样式 |
 
-```
-PROBE checkUpdate() called   × 16 次
-rejectTheme( ... )            × 0 次
-```
+3. 重启手机。
 
-内联的 AOT 代码在运行时仍读 `sNightWhites` 这个 ArrayList，所以 hook 点是这个 list 本身。
-往里加一项，原厂逻辑走 allow 分支，`setResource` / `shouldReload` 等流程照常执行：
+## 停用与恢复
 
-```java
-Object list = XposedHelpers.getStaticObjectField(baseFile, "sNightWhites");
-((ArrayList<String>) list).add("com.android.systemui");
-```
+- **正常停用**：在 LSPosed 管理器里关闭 ThemeFix，然后重启手机。
+- **进不了管理器时**：如果主题包损坏导致 SystemUI 反复崩溃，在已授权 USB 调试的电脑上执行：
 
-`OplusThemeZipFile` 继承 `OplusBaseFile`，**共用同一个 `sNightWhites` 字段**；它的
-`isCutsomZipInValid()` 里 `contains(pkg) == true → return false`（跳过校验），加白名单
-让两道闸门一起放行。代价是这些包的主题 zip 不再经过这道校验，主题包损坏时的处理办法见
-[停用与恢复](#停用与恢复)。
+  ```sh
+  adb uninstall com.x8u.themefix
+  adb shell su -c 'setprop ctl.restart zygote'
+  ```
 
-`isNightMode()` 的调用方有 4 个（`OplusMaterialFile`、`OplusUxColorMasterFile`、
-`OplusWallpaperServiceHelper`、`OplusAccessibleFile`），其中包含 Material You 夜间配色，
-所以 hook 范围限定在 `sNightWhites`。
+  `adb shell` 没有 root 权限时，第二条改用 `adb reboot`。
 
-## 作用范围
+## 确认是否生效
 
-| 包 | 皮肤内容 | 说明 |
-|---|---|---|
-| `com.android.systemui` | 103 个状态栏/快捷设置图标 | 状态栏图标被 SystemUI tint 成白色，深色下清晰可见 |
-| `com.android.settings` | 51 个图标 + `assets/colors.xml` | 全局样式载体，另有设置图标 |
-| `com.android.mms` | `assets/colors.xml` | 全局样式载体 |
-| `com.android.contacts` | `assets/colors.xml` | 全局样式载体 |
-| `com.android.incallui` | `assets/colors.xml` | 全局样式载体 |
+切到深色模式，看状态栏、快捷设置图标和全局样式是否仍是主题皮肤。
 
-后三个包只带 `colors.xml`（`is_immersive_theme`、`coui_blur_enable` 和几个颜色覆盖），
-不含 drawable。
-
-## 前提：scope 包含目标包
-
-白名单是 boot classpath 类的**静态字段，每个进程各有一份**。LSPosed scope 里的进程
-才会得到修改后的 `sNightWhites`。
-
-三处保持一致：
-
-1. `ThemeFix.java` 里的 `TARGET_PKGS`
-2. `app/src/main/res/values/arrays.xml` 里的 `xposed_scope`（管理器据此预选作用域）
-3. LSPosed 管理器里勾选的作用域
-
-## 构建
-
-标准 Gradle 工程，需要 JDK 17 以上和 Android SDK（`ANDROID_HOME` 或 `local.properties` 的 `sdk.dir`）。
-Android Studio 打开仓库根目录即可，命令行：
+要看日志确认，在手机的 root shell（如 `adb shell su`）里执行：
 
 ```sh
-./gradlew assembleRelease      # 产物在 app/build/outputs/apk/release/
+# 模块是否改好了深色白名单
+grep "ThemeFix: whitelist now" /data/adb/lspd/log/modules_*.log
+
+# SystemUI 是否加载了主题包
+grep "/data/theme/com.android.systemui" /proc/$(pidof com.android.systemui)/maps
+```
+
+1.1 之后的版本还可以临时打开探针，看深色下的放行结果（1.1 的日志格式不同，不适用）：
+
+```sh
+# 打开探针（只对之后启动的进程生效，重启手机后自动关闭）
+setprop log.tag.ThemeFix DEBUG
+
+# 先切到深色模式，再重启 SystemUI
+kill $(pidof com.android.systemui)
+
+# 只看 night=true 的行，出现 hasValue=true hasDrawable=true 即生效
+grep "checkUpdate pkg=com.android.systemui night=true" /data/adb/lspd/log/modules_*.log
+
+# 用完关闭探针，再重启 SystemUI
+setprop log.tag.ThemeFix ""
+kill $(pidof com.android.systemui)
+```
+
+日志里出现 `checkUpdate probe failed`，说明当前系统的内部字段名变了，探针读不到状态，不代表主题没生效。
+
+## 已知限制
+
+- **只对上面 5 个包生效**，并且要在 LSPosed 作用域里保持勾选。
+- **跳过主题包校验**：放行深色主题的同时，系统不再校验这些包的主题压缩包。主题包损坏导致异常时，按[停用与恢复](#停用与恢复)处理。
+- **深色下图标是否清晰取决于主题包**：状态栏图标由 SystemUI 自动着色，深色下通常清晰；设置等其他界面的图标要看主题包自己的配色。
+- **系统更新可能失效**：模块依赖 ColorOS 框架的内部实现，系统更新改动了这部分就会失效。
+
+## 自行构建
+
+需要 JDK 17+ 和 Android SDK（设好 `ANDROID_HOME`，或在项目根目录的 `local.properties` 里写 `sdk.dir`）。
+
+```sh
+./gradlew installDebug       # 装到已连接的手机上调试
+./gradlew assembleRelease    # 产物在 app/build/outputs/apk/release/
 ./gradlew lint
 ```
 
-Xposed API 以 `compileOnly` 引入，只参与编译，运行时由 LSPosed 提供实现。
-
-`xposedscope` 引用 `@array/xposed_scope`，这个声明让 LSPosed 管理器在启用模块时
-自动预选 5 个作用域。
-
-### 签名
-
-没有配置密钥时，`assembleRelease` 产出 `app-release-unsigned.apk`，不能直接安装。
-本地试装用 `./gradlew installDebug`。
-
-正式密钥生成一次，在仓库外备份。以后的版本都要用同一把密钥，换了密钥就不能覆盖安装：
+没配签名密钥时，`assembleRelease` 产出的 `app-release-unsigned.apk` 不能直接安装。要自己签正式包，先生成一次密钥并妥善备份（换了密钥就不能覆盖安装）：
 
 ```sh
 keytool -genkeypair -keystore themefix-release.jks -alias themefix \
     -keyalg RSA -keysize 4096 -validity 10000
 ```
 
-本地签名在 `~/.gradle/gradle.properties` 里配置：
+再在 `~/.gradle/gradle.properties` 里配置，然后执行 `./gradlew assembleRelease`：
 
 ```properties
 releaseStoreFile=/绝对路径/themefix-release.jks
@@ -122,120 +108,6 @@ releaseStorePassword=...
 releaseKeyAlias=themefix
 releaseKeyPassword=...
 ```
-
-### 发布
-
-GitHub Actions 在推送 `v*` tag 时构建签名包，并发到 GitHub Releases。仓库需要 4 个 Secrets：
-
-| Secret | 内容 |
-|---|---|
-| `RELEASE_KEYSTORE_BASE64` | `base64 -w0 themefix-release.jks` 的输出 |
-| `RELEASE_STORE_PASSWORD` | 密钥库密码 |
-| `RELEASE_KEY_ALIAS` | 密钥别名 |
-| `RELEASE_KEY_PASSWORD` | 密钥密码 |
-
-发布步骤：在 `app/build.gradle.kts` 里增加 `versionCode`、修改 `versionName`，提交后推送同名 tag
-（`versionName` 为 `1.2` 时推 `v1.2`）。两者不一致时发布会失败。
-
-## 安装与启用
-
-1. 安装 APK。1.1 是 `release/ThemeFix-1.1.apk`，之后的版本在 GitHub Releases。
-2. 在 LSPosed 管理器里启用 ThemeFix，5 个推荐作用域会自动勾选。
-3. 重启手机。
-
-### 停用与恢复
-
-平时在 LSPosed 管理器里关闭模块，然后重启即可。
-
-如果 SystemUI 反复崩溃、进不了管理器，用 adb 卸载模块（需要事先开启并授权 USB 调试）：
-
-```sh
-adb uninstall com.x8u.themefix
-adb shell su -c 'setprop ctl.restart zygote'
-```
-
-shell 没有 root 权限时，第二条改用 `adb reboot`。
-
-## 实现要点
-
-### Xposed API 签名
-
-这个 LSPosed 变体的 API 经过混淆，签名从框架 dex 读取：
-
-```sh
-cp /data/adb/modules/zygisk_lsposed/framework.dex fw.dex
-dexdump -d fw.dex > fwd.txt
-grep -oE "findAndHookMethod:\([^)]*\)[^ ]*" fwd.txt
-```
-
-签名：
-
-```
-findAndHookMethod(Class, String, Object...)  →  XC_MethodHook$Unhook
-findClass(String, ClassLoader)                →  Class
-XposedBridge.log(String)V / log(Throwable)V
-getStaticObjectField(Class, String)           →  Object
-getObjectField(Object, String)                →  Object
-setBooleanField(Object, String, Z)V
-callStaticMethod(Class, String, Class[], Object[])Object
-```
-
-`invoke-static` 指令编码完整描述符，返回类型与框架一致才能在运行时解析到方法。
-
-运行时类名混淆为 `epA.sOGeaoG.Z.J.vc.YcG.XposedHelpers`。
-
-### 主题资源的加载时机
-
-入口在 framework-res 资源层：
-
-```
-ResourcesImplExt.loadIcon / getValue / getDrawable
-  → OplusThemeResourcesPackage.getThemeResources(res, pkg)
-      → getTopLevelThemeResources → <init> → checkUpdate()
-```
-
-`/data/theme` 按需 mmap：真正查询某个 drawable 时触发加载。
-验证方式是 `/proc/<pid>/maps` 里出现 `/data/theme/<pkg>`。
-
-## 验证
-
-```sh
-# 1. 白名单内容
-grep "ThemeFix: whitelist now" /data/adb/lspd/log/modules_*.log
-
-# 2. 深色下的放行判定：打开探针，切到深色模式，重启 SystemUI
-setprop log.tag.ThemeFix DEBUG
-kill $(pidof com.android.systemui)
-grep "checkUpdate pkg=com.android.systemui night=true" /data/adb/lspd/log/modules_*.log
-#   night=true path=/data/theme/ hasValue=true hasDrawable=true   ← 生效
-setprop log.tag.ThemeFix ""      # 用完关闭，再重启 SystemUI
-
-# 3. 主题包加载
-grep "/data/theme/com.android.systemui" /proc/$(pidof com.android.systemui)/maps
-```
-
-探针默认关闭，只对打开之后启动的进程生效，手机重启后自动恢复关闭。判断结果时只看
-`night=true` 的行：浅色模式下主题本来就会放行，`hasValue=true` 说明不了问题。
-出现 `checkUpdate probe failed` 表示系统字段名变了，此时探针没有结论，不代表主题被拒绝。
-
-## 状态栏图标的呈现
-
-主题包里的状态栏 PNG 是纯黑单色（实测 1 种颜色 `(0,0,0)`，lum=0，文件名带 `black`）。
-SystemUI 给状态栏图标上 tint（`updateStatusBarIconColors` / `bindIconColors` /
-`StatusBarIconView#updateDrawable()`），黑 PNG 呈现为白色，深色下清晰可见。
-
-该 tint 的覆盖范围是状态栏。Settings 主题包里的 `ic_navbar_back/home/recent`
-是近黑（lum=0~9），它们在深色设置界面里的可见性取决于主题包自身的配色。
-
-## 环境约束
-
-本机 BL 未锁，操作范围是 `/data/adb/`、`/data/app/`、`/data/local/tmp/`。
-
-重启方式是 `setprop ctl.restart zygote`。KernelSU / NoMount 是 LKM，
-内核不重启就一直加载，root 保留。
-
-`oplus-framework.jar` 同时存在于 ART boot image，`rejectTheme` 已被 AOT 内联，
-替换该文件会触发 odrefresh 重新编译。
 
 ## License
 
