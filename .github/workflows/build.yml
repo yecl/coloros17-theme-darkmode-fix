@@ -70,9 +70,12 @@ jobs:
             echo "::error::Repository variable RELEASE_CERT_SHA256 is not set"
             exit 1
           fi
-          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
-          actual=$("$apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk \
-            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          # Read the certificate from the v1 signature block with openssl; apksigner's
+          # text output varies between build-tools versions.
+          actual=$(unzip -p app/build/outputs/apk/release/app-release.apk 'META-INF/*.RSA' \
+            | openssl pkcs7 -inform DER -print_certs \
+            | openssl x509 -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')
+          echo "APK signing certificate SHA-256: $actual"
           expected=$(printf '%s' "$EXPECTED_CERT" | tr -d ': ' | tr 'A-F' 'a-f')
           if [ "$actual" != "$expected" ]; then
             echo "::error::Signing certificate '$actual' does not match RELEASE_CERT_SHA256"
