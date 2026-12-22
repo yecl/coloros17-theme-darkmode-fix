@@ -56,7 +56,8 @@ Object list = XposedHelpers.getStaticObjectField(baseFile, "sNightWhites");
 
 `OplusThemeZipFile` 继承 `OplusBaseFile`，**共用同一个 `sNightWhites` 字段**；它的
 `isCutsomZipInValid()` 里 `contains(pkg) == true → return false`（跳过校验），加白名单
-让两道闸门一起放行。
+让两道闸门一起放行。代价是这些包的主题 zip 不再经过这道校验，主题包损坏时的处理办法见
+[停用与恢复](#停用与恢复)。
 
 `isNightMode()` 的调用方有 4 个（`OplusMaterialFile`、`OplusUxColorMasterFile`、
 `OplusWallpaperServiceHelper`、`OplusAccessibleFile`），其中包含 Material You 夜间配色，
@@ -67,12 +68,12 @@ Object list = XposedHelpers.getStaticObjectField(baseFile, "sNightWhites");
 | 包 | 皮肤内容 | 说明 |
 |---|---|---|
 | `com.android.systemui` | 103 个状态栏/快捷设置图标 | 状态栏图标被 SystemUI tint 成白色，深色下清晰可见 |
-| `com.android.settings` | 51 个图标 + `assets/colors.xml` | 全局样式载体 |
+| `com.android.settings` | 51 个图标 + `assets/colors.xml` | 全局样式载体，另有设置图标 |
 | `com.android.mms` | `assets/colors.xml` | 全局样式载体 |
 | `com.android.contacts` | `assets/colors.xml` | 全局样式载体 |
 | `com.android.incallui` | `assets/colors.xml` | 全局样式载体 |
 
-后四个包只带 `colors.xml`（`is_immersive_theme`、`coui_blur_enable` 和几个颜色覆盖），
+后三个包只带 `colors.xml`（`is_immersive_theme`、`coui_blur_enable` 和几个颜色覆盖），
 不含 drawable。
 
 ## 前提：scope 包含目标包
@@ -80,10 +81,11 @@ Object list = XposedHelpers.getStaticObjectField(baseFile, "sNightWhites");
 白名单是 boot classpath 类的**静态字段，每个进程各有一份**。LSPosed scope 里的进程
 才会得到修改后的 `sNightWhites`。
 
-两处保持一致：
+三处保持一致：
 
 1. `ThemeFix.java` 里的 `TARGET_PKGS`
-2. LSPosed 的 scope（`modules_config.db` 的 `scope` 表）
+2. `app/src/main/res/values/arrays.xml` 里的 `xposed_scope`（管理器据此预选作用域）
+3. LSPosed 里实际启用的 scope（`modules_config.db` 的 `scope` 表）
 
 ## 构建
 
@@ -142,28 +144,65 @@ GitHub Actions 在推送 `v*` tag 时构建签名包，并发到 GitHub Releases
 
 在管理器里勾选启用模块，作用域自动预选，重启生效。
 
-也可以直接改 `modules_config.db`：
+### 直接改数据库
 
-```sql
--- modules 表由 lspd 收录新装模块时自动写入
-INSERT OR REPLACE INTO modules_state
-    (module_pkg_name, user_id, enabled, scope_request_blocked)
-    VALUES ('com.x8u.themefix', 0, 1, 0);
+也可以直接改 `modules_config.db`。WAL 里可能有几百 KB 未合并内容，只取主文件会丢配置，
+所以 db、-wal、-shm 三个文件要一起备份、一起取出。
 
-INSERT OR REPLACE INTO scope (module_pkg_name, app_pkg_name, user_id)
-    VALUES ('com.x8u.themefix', 'com.android.systemui', 0);
--- ... 其余目标包同理
-```
+1. 停 lspd，备份并取出数据库。写回之前不要启动 lspd。
+
+   ```sh
+   D=/data/adb/lspd/config
+   lspctl stop
+   mkdir -p /data/adb/lspd-config-backup /data/local/tmp/lspd
+   cp -p $D/modules_config.db* /data/adb/lspd-config-backup/
+   cp $D/modules_config.db* /data/local/tmp/lspd/
+   ```
+
+2. 在有 `sqlite3` 的环境里，把取出的文件放在同一目录，把下面的 SQL 存为 `enable.sql`，
+   执行 `sqlite3 modules_config.db < enable.sql`。
+
+   ```sql
+   -- modules 表由 lspd 收录新装模块时自动写入
+   INSERT OR REPLACE INTO modules_state
+       (module_pkg_name, user_id, enabled, scope_request_blocked)
+       VALUES ('com.x8u.themefix', 0, 1, 0);
+
+   INSERT OR REPLACE INTO scope (module_pkg_name, app_pkg_name, user_id) VALUES
+       ('com.x8u.themefix', 'com.android.systemui', 0),
+       ('com.x8u.themefix', 'com.android.settings', 0),
+       ('com.x8u.themefix', 'com.android.mms', 0),
+       ('com.x8u.themefix', 'com.android.contacts', 0),
+       ('com.x8u.themefix', 'com.android.incallui', 0);
+
+   -- 把 WAL 合并进主文件，输出的第一列为 0 表示成功
+   PRAGMA wal_checkpoint(TRUNCATE);
+   ```
+
+3. 确认合并成功后，把 `modules_config.db` 作为 `new.db` 传回手机，写回并重启。
+
+   ```sh
+   D=/data/adb/lspd/config
+   cp new.db $D/modules_config.db
+   rm -f $D/modules_config.db-wal $D/modules_config.db-shm    # 内容已合并进 new.db
+   sh /data/adb/modules/zygisk_lsposed/daemon &    # 重启 lspd
+   setprop ctl.restart zygote                        # 软重启让 system_server 重读 bridge token
+   ```
+
+需要还原时，停 lspd，删掉现有的三个文件，再把备份复制回去。
+
+### 停用与恢复
+
+平时在 LSPosed 管理器里关闭模块，然后重启即可。
+
+如果 SystemUI 反复崩溃、进不了管理器，用 adb 卸载模块（需要事先开启并授权 USB 调试）：
 
 ```sh
-lspctl stop          # 停 lspd
-cp new.db /data/adb/lspd/config/modules_config.db
-rm -f /data/adb/lspd/config/modules_config.db-{wal,shm}
-sh /data/adb/modules/zygisk_lsposed/daemon &    # 重启 lspd
-setprop ctl.restart zygote                        # 软重启让 system_server 重读 bridge token
+adb uninstall com.x8u.themefix
+adb shell su -c 'setprop ctl.restart zygote'
 ```
 
-备份范围是 db + -wal + -shm 三个文件，WAL 里有几百 KB 未合并内容。
+shell 没有 root 权限时，第二条改用 `adb reboot`。
 
 ## 实现要点
 
@@ -212,13 +251,20 @@ ResourcesImplExt.loadIcon / getValue / getDrawable
 # 1. 白名单内容
 grep "ThemeFix: whitelist now" /data/adb/lspd/log/modules_*.log
 
-# 2. 深色下的放行判定
-grep "checkUpdate pkg=com.android.systemui" /data/adb/lspd/log/modules_*.log
-#   path=/data/theme/ hasValue=true hasDrawable=true   ← 生效
+# 2. 深色下的放行判定：打开探针，切到深色模式，重启 SystemUI
+setprop log.tag.ThemeFix DEBUG
+kill $(pidof com.android.systemui)
+grep "checkUpdate pkg=com.android.systemui night=true" /data/adb/lspd/log/modules_*.log
+#   night=true path=/data/theme/ hasValue=true hasDrawable=true   ← 生效
+setprop log.tag.ThemeFix ""      # 用完关闭，再重启 SystemUI
 
 # 3. 主题包加载
 grep "/data/theme/com.android.systemui" /proc/$(pidof com.android.systemui)/maps
 ```
+
+探针默认关闭，只对打开之后启动的进程生效，手机重启后自动恢复关闭。判断结果时只看
+`night=true` 的行：浅色模式下主题本来就会放行，`hasValue=true` 说明不了问题。
+出现 `checkUpdate probe failed` 表示系统字段名变了，此时探针没有结论，不代表主题被拒绝。
 
 ## 状态栏图标的呈现
 
@@ -241,4 +287,4 @@ SystemUI 给状态栏图标上 tint（`updateStatusBarIconColors` / `bindIconCol
 
 ## License
 
-MIT
+[MIT](LICENSE)
