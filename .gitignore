@@ -1,0 +1,27 @@
+# 构建产物
+build/
+out/
+
+# 发布产物（有意保留）
+!release/*.apk
+
+# 签名密钥（不要提交）
+*.keystore
+*.jks
+
+# 下载的工具链（411MB）
+tools/
+
+# 传输/分析临时文件
+put_server.py
+*.db
+*.db-wal
+*.db-shm
+*.png
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+.DS_Store
+ThemeFix-repo.tar.gz
